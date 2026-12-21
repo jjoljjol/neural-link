@@ -13,7 +13,7 @@ from .accelerator import Accelerator, detect_device
 from .config import Settings, store_paths
 from .graph import GRAPH_SCHEMA_VERSION, get_meta, graph_metrics, open_graph
 from .indexer import VaultIndexer, last_index_stats
-from .ops import db_guard, metrics, prune_orphans
+from .ops import checkpoint, db_guard, metrics, prune_orphans
 from .search import recall, search
 from .vectors import VECTORS_SCHEMA_VERSION, open_vectors, vector_metrics
 from .watcher import watch, watch_watchdog
@@ -250,6 +250,12 @@ def cmd_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkpoint(args: argparse.Namespace) -> int:
+    payload = checkpoint(Path(args.db), mode=args.mode)
+    _print(payload, args.json) if args.json else print(payload)
+    return 0
+
+
 def cmd_db_guard(args: argparse.Namespace) -> int:
     payload = db_guard(Path(args.db))
     if args.json:
@@ -319,6 +325,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("db-guard", help="check SQLite integrity, foreign keys and schema versions")
     _add_common(p)
     p.set_defaults(func=cmd_db_guard)
+
+    p = sub.add_parser("checkpoint", help="checkpoint SQLite WAL files for graph and vector stores")
+    _add_common(p)
+    p.add_argument(
+        "--mode",
+        default="PASSIVE",
+        choices=["PASSIVE", "FULL", "RESTART", "TRUNCATE"],
+        help="SQLite wal_checkpoint mode (default: PASSIVE)",
+    )
+    p.set_defaults(func=cmd_checkpoint)
     return parser
 
 

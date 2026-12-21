@@ -246,6 +246,12 @@ def vector_metrics(conn: sqlite3.Connection) -> Dict[str, Any]:
         "duplicate_chunk_contents": one(
             "SELECT count(*) FROM (SELECT sha256 FROM chunks GROUP BY sha256 HAVING count(*) > 1);"
         ),
+        "orphan_chunks": one(
+            "SELECT count(*) FROM chunks WHERE node_id NOT IN (SELECT node_id FROM documents);"
+        ),
+        "orphan_embeddings": one(
+            "SELECT count(*) FROM embeddings WHERE chunk_id NOT IN (SELECT chunk_id FROM chunks);"
+        ),
         "reused_embeddings": one("SELECT count(*) FROM embeddings WHERE reused = 1;"),
         "models": [
             {"model": row["model"], "dim": row["dim"], "device": row["device"], "count": row["n"]}

@@ -105,6 +105,36 @@ def prune_orphans(store_dir: Path) -> Dict[str, int]:
     return result
 
 
+def checkpoint_wal(conn, mode: str = "PASSIVE") -> Dict[str, int]:
+    """Run a SQLite WAL checkpoint and return busy/log/checkpointed counters."""
+    valid = {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}
+    mode = str(mode).upper()
+    if mode not in valid:
+        raise ValueError(f"invalid checkpoint mode: {mode}")
+    row = conn.execute(f"PRAGMA wal_checkpoint({mode});").fetchone()
+    return {"busy": int(row[0]), "log": int(row[1]), "checkpointed": int(row[2])}
+
+
+def checkpoint(store_dir: Path, mode: str = "PASSIVE") -> Dict[str, Any]:
+    """Checkpoint WAL files for the graph and vector stores."""
+    paths = store_paths(store_dir)
+    mode = str(mode).upper()
+    result: Dict[str, Any] = {"mode": mode, "databases": {}}
+    if paths["graph"].is_file():
+        graph = open_graph(paths["graph"])
+        try:
+            result["databases"]["graph"] = checkpoint_wal(graph, mode)
+        finally:
+            graph.close()
+    if paths["vectors"].is_file():
+        vectors = open_vectors(paths["vectors"])
+        try:
+            result["databases"]["vectors"] = checkpoint_wal(vectors, mode)
+        finally:
+            vectors.close()
+    return result
+
+
 def db_guard(store_dir: Path) -> Dict[str, Any]:
     """Check SQLite integrity, foreign keys and schema versions (fail-closed report)."""
     paths = store_paths(store_dir)

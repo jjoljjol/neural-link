@@ -6,7 +6,6 @@ device (ROCm/HIP or CUDA). CPU is the fallback. No CUDA-only code is used.
 from __future__ import annotations
 
 import hashlib
-import glob
 import math
 import time
 from array import array
@@ -72,18 +71,34 @@ def detect_device(prefer: str = "auto") -> DeviceInfo:
     return DeviceInfo(prefer, "cuda", backend, name, True, "", total_mb)
 
 
-def _read_sysfs_temperature() -> Optional[float]:
-    """Read the hottest hwmon temperature in Celsius. Returns None if unavailable."""
-    hottest: Optional[float] = None
-    for input_path in glob.glob("/sys/class/hwmon/hwmon*/temp*_input"):
+def _read_sysfs_temperature(hwmon_root: str = "/sys/class/hwmon") -> Optional[float]:
+    """Read the hottest CPU package (k10temp) / GPU edge (amdgpu) temperature.
+
+    Falls back to all hwmon sensors only when neither preferred sensor exists.
+    Reading unrelated board or disk sensors can trigger false thermal stops.
+    Returns None if no usable sensor is found.
+    """
+    preferred: List[float] = []
+    fallback: List[float] = []
+    for hwmon in sorted(Path(hwmon_root).glob("hwmon*")):
         try:
-            raw = Path(input_path).read_text(encoding="utf-8").strip()
-            value = int(raw) / 1000.0
-        except (OSError, ValueError):
+            name = (hwmon / "name").read_text(encoding="utf-8").strip().lower()
+        except OSError:
             continue
-        if value > 0 and (hottest is None or value > hottest):
-            hottest = value
-    return hottest
+        for input_path in hwmon.glob("temp*_input"):
+            try:
+                raw = input_path.read_text(encoding="utf-8").strip()
+                value = int(raw) / 1000.0
+            except (OSError, ValueError):
+                continue
+            if value <= 0:
+                continue
+            if name in ("k10temp", "amdgpu"):
+                preferred.append(value)
+            else:
+                fallback.append(value)
+    values = preferred or fallback
+    return max(values) if values else None
 
 
 class ThermalGuard:

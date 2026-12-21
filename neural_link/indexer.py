@@ -119,8 +119,15 @@ class VaultIndexer:
 
         files = iter_vault_files(self.vault, settings.excluded_dirs)
         existing = {
-            row["node_id"]: (row["path"], row["sha256"])
-            for row in vectors.execute("SELECT node_id, path, sha256 FROM documents;").fetchall()
+            row["node_id"]: {
+                "path": row["path"],
+                "sha256": row["sha256"],
+                "mtime": row["mtime"],
+                "size": row["size"],
+            }
+            for row in vectors.execute(
+                "SELECT node_id, path, sha256, mtime, size FROM documents;"
+            ).fetchall()
         }
         current_node_ids = {f"file:{rel}" for rel in files}
 
@@ -135,20 +142,46 @@ class VaultIndexer:
 
         cache = load_embedding_cache(vectors, self.embedder.model, settings.dim)
         pending: List[Dict[str, str]] = []
+        last_thermal_check = 0.0
 
         # 2. Parse changed files; write documents, graph metadata and chunks.
         for rel in files:
             stats["files_scanned"] += 1
+            now = time.monotonic()
+            # Bulk parsing/chunking is CPU work. When the thermal guard is
+            # enabled, check at most every 10 files or every 2 seconds.
+            if (
+                stats["files_scanned"] == 1
+                or stats["files_scanned"] % 10 == 0
+                or (now - last_thermal_check) >= 2.0
+            ):
+                self.accelerator.thermal.check()
+                last_thermal_check = time.monotonic()
             full_path = self.vault / rel
             node_id = f"file:{rel}"
             try:
-                raw = full_path.read_bytes()
                 file_stat = full_path.stat()
             except OSError:
                 stats["files_unchanged"] += 1
                 continue
+            previous = existing.get(node_id)
+            # Fast incremental skip: same path, size and mtime means unchanged
+            # content, so avoid reading and hashing the file every cycle.
+            if (
+                not full
+                and previous is not None
+                and previous["size"] == file_stat.st_size
+                and abs(float(previous["mtime"]) - file_stat.st_mtime) < 1e-6
+            ):
+                stats["files_unchanged"] += 1
+                continue
+            try:
+                raw = full_path.read_bytes()
+            except OSError:
+                stats["files_unchanged"] += 1
+                continue
             sha256 = hashlib.sha256(raw).hexdigest()
-            if not full and node_id in existing and existing[node_id][1] == sha256:
+            if not full and previous is not None and previous["sha256"] == sha256:
                 stats["files_unchanged"] += 1
                 continue
 

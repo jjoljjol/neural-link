@@ -41,11 +41,11 @@ vault/*.md
 | Vector store | `neural_link/vectors.py` | SQLite `documents`, `chunks`, `embeddings`; schema migration; float32 vector blobs |
 | Embedder | `neural_link/embedding.py` | Deterministic hashed embeddings; torch batch path on GPU, pure Python path on CPU |
 | Accelerator | `neural_link/accelerator.py` | Device selection, GPU slab scoring, GPU ranking, CPU fallback, optional thermal guard |
-| Indexer | `neural_link/indexer.py` | Incremental scan by SHA-256, deletion cleanup, embedding cache reuse |
+| Indexer | `neural_link/indexer.py` | Incremental scan by size/mtime fast skip and SHA-256 verification, deletion cleanup, embedding cache reuse |
 | Search | `neural_link/search.py` | Vector search with lexical blend; 2-hop recall with graph neighbours |
 | Watcher | `neural_link/watcher.py` | Keeps the index current: polling, or event-driven with `watchdog` |
-| Ops | `neural_link/ops.py` | Metrics, orphan pruner, database guard (integrity, foreign keys, schema versions) |
-| CLI | `neural_link/cli.py` | `index`, `update`, `status`, `search`, `recall`, `watch`, `metrics`, `prune-orphans`, `db-guard` |
+| Ops | `neural_link/ops.py` | Metrics, orphan pruner, WAL checkpoint, database guard (integrity, foreign keys, schema versions) |
+| CLI | `neural_link/cli.py` | `index`, `update`, `status`, `search`, `recall`, `watch`, `metrics`, `prune-orphans`, `db-guard`, `checkpoint` |
 
 ## Install
 
@@ -163,8 +163,11 @@ neural-link search "query" --thermal-guard --pause-c 88 --abort-c 90
 
 - At 88 C (default pause threshold) work pauses until the sensor drops below it.
 - At 90 C (default abort threshold) the run stops with an error.
-- Reads Linux `/sys/class/hwmon` sensors. If no sensor is readable, the guard
+- Reads CPU package (`k10temp`) and GPU edge (`amdgpu`) sensors, and falls back
+  to all hwmon sensors when neither exists. If no sensor is readable, the guard
   returns without blocking.
+- During indexing, the guard is checked at most every 10 files or every 2
+  seconds, and before each embedding batch.
 - Without `--thermal-guard` (or `NEURAL_LINK_THERMAL_GUARD=1`), no sensor is
   read and normal behavior is unchanged.
 
@@ -198,6 +201,7 @@ neural-link watch --vault ./example-vault --db ./.neural-link --watchdog
 neural-link metrics --db ./.neural-link --json
 neural-link prune-orphans --db ./.neural-link --json
 neural-link db-guard --db ./.neural-link
+neural-link checkpoint --db ./.neural-link --mode PASSIVE --json
 ```
 
 ### JSON output
