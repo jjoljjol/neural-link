@@ -1,0 +1,5 @@
+# Optional: GPU acceleration (ROCm or CUDA build of PyTorch)
+# torch>=2.0
+
+# Optional: event-driven file watching instead of polling
+# watchdog>=3.0
